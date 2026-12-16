@@ -12,6 +12,7 @@ env:
   SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
   AD_NAME: ${{ secrets.AD_NAME }}
   OCI_CLI_REGION: ${{ secrets.OCI_CLI_REGION }}
+  SUPPRESS_LABEL_WARNING: "true"
 
 jobs:
   build-and-deploy:
@@ -52,10 +53,20 @@ jobs:
 
           printf "%s\n" "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
 
+          # Randomly pick AD-1, AD-2, or AD-3 based on AD_NAME prefix
+          ADS=("AD-1" "AD-2" "AD-3")
+          PICKED_AD="${ADS[$((RANDOM % ${#ADS[@]}))]}"
+          if [[ "$AD_NAME" =~ ^(.+)-[Aa][Dd]-[1-3]$ ]]; then
+            TARGET_AD="${BASH_REMATCH[1]}-${PICKED_AD}"
+          else
+            TARGET_AD="$AD_NAME"
+          fi
+          echo "Using Availability Domain: $TARGET_AD"
+
           # Run the command, capture ALL output, and use '|| true' to prevent the script from exiting early.
           OCI_OUTPUT=$(oci compute instance launch \
             --compartment-id "$COMPARTMENT_ID" \
-            --availability-domain "$AD_NAME" \
+            --availability-domain "$TARGET_AD" \
             --shape "VM.Standard.A1.Flex" \
             --shape-config '{"ocpus":4,"memoryInGBs":24}' \
             --subnet-id "$SUBNET_ID" \
@@ -65,10 +76,12 @@ jobs:
             --display-name "coolify-vm" \
             --boot-volume-size-in-gbs 100 2>&1 || true)
 
+          COMBINED_LOG=$(printf "Target AD: %s\n\n%s" "$TARGET_AD" "$OCI_OUTPUT")
+
           # Store the log as a GitHub step output
           {
             echo "log_data<<EOF"
-            echo "$OCI_OUTPUT"
+            echo "$COMBINED_LOG"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
